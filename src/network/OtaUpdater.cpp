@@ -19,7 +19,12 @@
 #include "FirmwareFlasher.h"
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+#ifndef CROSSPOINT_OTA_RELEASE_URL
+#define CROSSPOINT_OTA_RELEASE_URL "https://api.github.com/repos/Nerez5k/sticky-reader/releases/latest"
+#endif
+constexpr char latestReleaseUrl[] = CROSSPOINT_OTA_RELEASE_URL;
+
+const char* stripLeadingV(const char* s) { return (s && (s[0] == 'v' || s[0] == 'V')) ? s + 1 : s; }
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -54,7 +59,8 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
       releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
       offset++;
       if (releaseParser.foundTag()) {
-        snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+        snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", stripLeadingV(releaseParser.getTagName()),
+                 assetSuffix);
         releaseParser.setFirmwareAssetName(assetName);
         assetNameSet = true;
       }
@@ -99,11 +105,16 @@ bool OtaUpdater::isUpdateNewer() const {
   int currentMajor, currentMinor, currentPatch;
   int latestMajor, latestMinor, latestPatch;
 
-  const auto currentVersion = CROSSPOINT_VERSION;
+  const char* latestStr = stripLeadingV(latestVersion.c_str());
+  const char* currentStr = stripLeadingV(CROSSPOINT_VERSION);
+
+  if (strcmp(latestStr, currentStr) == 0) {
+    return false;
+  }
 
   // semantic version check (only match on 3 segments)
-  sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
-  sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
+  sscanf(latestStr, "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
+  sscanf(currentStr, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
 
   /*
    * Compare major versions.
@@ -127,7 +138,7 @@ bool OtaUpdater::isUpdateNewer() const {
   // If we reach here, it means all segments are equal.
   // One final check, if we're on an RC build (contains "-rc"), we should consider the latest version as newer even if
   // the segments are equal, since RC builds are pre-release versions.
-  if (strstr(currentVersion, "-rc") != nullptr) {
+  if (strstr(currentStr, "-rc") != nullptr) {
     return true;
   }
 
