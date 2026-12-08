@@ -43,6 +43,7 @@
 #include "FontInstaller.h"
 #include "OpdsServerStore.h"
 #include "ProtectedPaths.h"
+#include "ReadingStatsStore.h"
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
 #include "WebDAVHandler.h"
@@ -55,6 +56,7 @@
 #include "html/PluginsPageHtml.generated.h"
 #include "html/RunnerPageHtml.generated.h"
 #include "html/SettingsPageHtml.generated.h"
+#include "html/StatsPageHtml.generated.h"
 #include "html/assets/crosspoint_iconSvg.generated.h"
 #include "html/assets/iconsSvg.generated.h"
 #include "html/assets/webCss.generated.h"
@@ -333,6 +335,9 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
         {"/settings", HTTP_GET, [](S& s) { s.handleSettingsPage(); }, nullptr},
         {"/api/settings", HTTP_GET, [](S& s) { s.handleGetSettings(); }, nullptr},
         {"/api/settings", HTTP_POST, [](S& s) { s.handlePostSettings(); }, nullptr},
+
+        {"/stats", HTTP_GET, [](S& s) { s.handleStatsPage(); }, nullptr},
+        {"/api/stats", HTTP_GET, [](S& s) { s.handleGetStats(); }, nullptr},
 
         {"/fonts", HTTP_GET, [](S& s) { s.handleFontsPage(); }, nullptr},
         {"/api/fonts", HTTP_GET, [](S& s) { s.handleFontList(); }, nullptr},
@@ -1577,6 +1582,83 @@ void CrossPointWebServer::handleDelete() const {
 void CrossPointWebServer::handleSettingsPage() const {
   sendStaticContent(server.get(), SettingsPageHtml, sizeof(SettingsPageHtml), SettingsPageHtmlETag, "text/html");
   LOG_DBG("WEB", "Served settings page");
+}
+
+void CrossPointWebServer::handleStatsPage() const {
+  sendStaticContent(server.get(), StatsPageHtml, sizeof(StatsPageHtml), StatsPageHtmlETag, "text/html");
+  LOG_DBG("WEB", "Served stats page");
+}
+
+void CrossPointWebServer::handleGetStats() const {
+  READING_STATS.load();
+  const auto summary = READING_STATS.computeSummary();
+  const auto& days = READING_STATS.days();
+  const auto& books = READING_STATS.books();
+
+  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server->send(200, "application/json", "");
+  ChunkedReply out(*server);
+
+  auto fmtDate = [](uint32_t d, char* buf, size_t sz) {
+    if (d == 0) {
+      buf[0] = '\0';
+      return;
+    }
+    snprintf(buf, sz, "%04u-%02u-%02u", static_cast<unsigned>(d / 10000), static_cast<unsigned>((d / 100) % 100),
+             static_cast<unsigned>(d % 100));
+  };
+
+  char dateBuf[16];
+  char buf[256];
+  fmtDate(summary.todayDate, dateBuf, sizeof(dateBuf));
+  int n = snprintf(
+      buf, sizeof(buf),
+      "{\"today\":\"%s\",\"summary\":{\"todayPages\":%u,\"todaySecs\":%lu,\"yesterdayPages\":%u,"
+      "\"totalPages\":%lu,\"totalSecs\":%lu,\"activeDays\":%u,\"streak\":%u,\"bestStreak\":%u,"
+      "\"avgActivePages\":%.2f,\"avg7dPages\":%.2f,\"pagesPerHour\":%.2f,\"peakHour\":%d,\"peakHourPages\":%lu},"
+      "\"hours\":[",
+      dateBuf, static_cast<unsigned>(summary.todayPages), static_cast<unsigned long>(summary.todaySecs),
+      static_cast<unsigned>(summary.yesterdayPages), static_cast<unsigned long>(summary.totalPages),
+      static_cast<unsigned long>(summary.totalSecs), static_cast<unsigned>(summary.activeDays),
+      static_cast<unsigned>(summary.currentStreak), static_cast<unsigned>(summary.bestStreak),
+      static_cast<double>(summary.avgActiveDayPages), static_cast<double>(summary.avg7dPages),
+      static_cast<double>(summary.pagesPerHour), summary.peakHour < 24 ? static_cast<int>(summary.peakHour) : -1,
+      static_cast<unsigned long>(summary.peakHourPages));
+  if (n > 0) out.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+
+  for (int h = 0; h < 24; ++h) {
+    n = snprintf(buf, sizeof(buf), "%s%lu", h ? "," : "", static_cast<unsigned long>(summary.hourTotals[h]));
+    if (n > 0) out.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+  }
+  out.print("],\"days\":[");
+
+  for (size_t i = 0; i < days.size(); ++i) {
+    const auto& d = days[i];
+    fmtDate(d.yyyymmdd, dateBuf, sizeof(dateBuf));
+    n = snprintf(buf, sizeof(buf), "%s{\"date\":\"%s\",\"pages\":%u,\"secs\":%lu,\"hours\":[", i ? "," : "", dateBuf,
+                 static_cast<unsigned>(d.pages), static_cast<unsigned long>(d.secs));
+    if (n > 0) out.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    for (int h = 0; h < 24; ++h) {
+      n = snprintf(buf, sizeof(buf), "%s%u", h ? "," : "", static_cast<unsigned>(d.hours[h]));
+      if (n > 0) out.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    }
+    out.print("]}");
+  }
+  out.print("],\"books\":[");
+
+  for (size_t i = 0; i < books.size(); ++i) {
+    const auto& b = books[i];
+    if (i > 0) out.print(",");
+    JsonDocument item;
+    item["title"] = b.title;
+    item["pages"] = b.pages;
+    item["secs"] = b.secs;
+    fmtDate(b.lastDate, dateBuf, sizeof(dateBuf));
+    item["lastDate"] = dateBuf;
+    serializeJson(item, out);
+  }
+  out.print("]}");
+  out.end();
 }
 
 void CrossPointWebServer::handleGetSettings() const {

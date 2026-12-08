@@ -786,6 +786,7 @@ void EpubReaderActivity::loop() {
   }
 
   rememberBookOnceRendered();
+  checkpointReaderStats();
 
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
   // is on screen; once the build tick below has finished the chapter, no parser is left alive and
@@ -1482,6 +1483,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
     // The destructor can no longer save the back-stack once epub is gone.
     if (footnoteDepth > 0) saveLinkStack();
     rememberBookOnceRendered();
+  checkpointReaderStats();
 #if CROSSPOINT_VECTOR_FONTS
     bookFontSystem.close();
 #endif

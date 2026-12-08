@@ -87,12 +87,13 @@ bool saveOffset(const std::string& account, const size_t offset) {
 
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
                                const int64_t startTime, const uint32_t seconds, const uint16_t startProgressBp,
-                               const uint16_t endProgressBp) {
+                               const uint16_t endProgressBp, const uint16_t pages) {
   if (!isDocumentId(document.c_str())) return false;
   JsonDocument doc;
   doc["doc"] = document;
   doc["start"] = startTime;
   doc["secs"] = seconds;
+  if (pages > 0) doc["pages"] = pages;
   doc["tz"] = utcOffsetMinutes(static_cast<time_t>(startTime));
   doc["from"] = startProgressBp;
   doc["to"] = endProgressBp;

@@ -32,6 +32,7 @@
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
+#include "stats/ReadingStatsActivity.h"
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
@@ -196,6 +197,12 @@ void ActivityManager::loop() {
         currentActivity = std::move(stackActivities.back());
         stackActivities.pop_back();
         LOG_DBG("ACT", "Popped from activity stack, new size = %zu", stackActivities.size());
+#if FREEINK_DEVICE_STICKY
+        // Sticky's fast waveform leaves visible ghosting across screen changes
+        // (e.g. dismissing the keyboard before "Connecting..." or exiting a submenu).
+        // Promote before resultHandler so both synchronous and deferred repaints are clean.
+        renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+#endif
         // Handle result if necessary
         if (currentActivity->resultHandler) {
           LOG_DBG("ACT", "Handling result for popped activity");
@@ -237,6 +244,15 @@ void ActivityManager::loop() {
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
       ++screenVisit;
+#if FREEINK_DEVICE_STICKY
+      // Clean refresh on full-screen transitions so previous page/menu/keyboard
+      // pixels never bleed through Home, Settings, or a newly opened screen.
+      // In-screen interactions (page turns, scrolling, typing) stay fast.
+      if (pendingAction != PendingAction::ReplaceForSleep &&
+          pendingActivity->name != "FrontlightPanel") {
+        renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+      }
+#endif
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
 
@@ -323,6 +339,15 @@ void ActivityManager::goToLibrary() {
   replaceActivity(std::move(activity));
 }
 
+void ActivityManager::goToStats() {
+  auto activity = makeUniqueNoThrow<ReadingStatsActivity>(renderer, mappedInput);
+  if (!activity) {
+    LOG_ERR("ACT", "OOM: stats activity");
+    return;
+  }
+  replaceActivity(std::move(activity));
+}
+
 void ActivityManager::goToBrowser() {
   const auto& servers = OPDS_STORE.getServers();
   // Skip the server picker when there's only one server configured
@@ -378,6 +403,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::FILE_BROWSER;
     } else if (activityName == "Library") {
       initialMenuItem = HomeMenuItem::LIBRARY;
+    } else if (activityName == "ReadingStats") {
+      initialMenuItem = HomeMenuItem::STATS;
     } else if (activityName == "PluginCatalog") {
       initialMenuItem = HomeMenuItem::PLUGINS;
     } else if (activityName == "OpdsBookBrowser") {

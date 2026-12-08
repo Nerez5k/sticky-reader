@@ -70,6 +70,7 @@ class ReaderActivity : public Activity {
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);
   void flushReaderSession();
+  void checkpointReaderStats();
 
  public:
   ~ReaderActivity() override = default;

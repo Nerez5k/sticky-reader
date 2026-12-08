@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reading Statistics - CrossPoint Reader</title>
+    <link rel="stylesheet" href="/assets/web.css" />
+    <link rel="icon" type="image/svg+xml" href="/assets/crosspoint-icon.svg" />
+    <style>
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .kpi {
+        border: 1px solid var(--border-color, #ddd);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .kpi-label {
+        font-size: 0.82rem;
+        opacity: 0.72;
+      }
+      .kpi-val {
+        font-size: 1.5rem;
+        font-weight: 700;
+        margin: 4px 0 2px;
+      }
+      .kpi-sub {
+        font-size: 0.82rem;
+        opacity: 0.72;
+      }
+      .chart-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+        height: 170px;
+        padding: 20px 4px 4px;
+        border-bottom: 2px solid var(--border-color, #ccc);
+      }
+      .bar-col {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+      }
+      .bar-val {
+        font-size: 0.72rem;
+        margin-bottom: 2px;
+        min-height: 14px;
+      }
+      .bar-fill {
+        width: 78%;
+        max-width: 34px;
+        background: var(--primary-color, #222);
+        border-radius: 4px 4px 0 0;
+        min-height: 2px;
+      }
+      .chart-labels {
+        display: flex;
+        gap: 4px;
+        padding: 6px 4px 0;
+      }
+      .chart-lbl {
+        flex: 1;
+        text-align: center;
+        font-size: 0.72rem;
+        opacity: 0.78;
+      }
+      .stats-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92rem;
+      }
+      .stats-table th,
+      .stats-table td {
+        text-align: left;
+        padding: 8px 6px;
+        border-bottom: 1px solid var(--border-color, #e5e5e5);
+      }
+      .stats-table td.num,
+      .stats-table th.num {
+        text-align: right;
+      }
+      .row-actions {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .btn-sm {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color, #ccc);
+        background: transparent;
+        cursor: pointer;
+        font-size: 0.85rem;
+      }
+    </style>
+  </head>
+  <body class="web-ui">
+    <!--#include file="shared/Header.html.inc" -->
+    <main class="page-content">
+      <div class="card">
+        <div class="row-actions">
+          <h2 style="margin: 0">Reading Statistics</h2>
+          <button class="btn-sm" id="export-csv" type="button">Download CSV</button>
+        </div>
+        <div class="kpi-grid" id="kpis"></div>
+      </div>
+
+      <div class="card">
+        <h2>Last 14 Days (Pages)</h2>
+        <div class="chart-bars" id="daily-bars"></div>
+        <div class="chart-labels" id="daily-labels"></div>
+      </div>
+
+      <div class="card">
+        <h2>Reading by Hour (00-23h)</h2>
+        <div class="chart-bars" id="hour-bars"></div>
+        <div class="chart-labels" id="hour-labels"></div>
+      </div>
+
+      <div class="card">
+        <h2>Books</h2>
+        <table class="stats-table">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th class="num">Pages</th>
+              <th class="num">Time</th>
+              <th class="num">Last Read</th>
+            </tr>
+          </thead>
+          <tbody id="books-body"></tbody>
+        </table>
+      </div>
+    </main>
+    <!--#include file="shared/Footer.html.inc" -->
+    <script>
+      var statsData = null;
+
+      function fmtDur(secs) {
+        var mins = Math.round((secs || 0) / 60);
+        if (mins < 60) return mins + ' min';
+        var h = Math.floor(mins / 60);
+        var m = mins % 60;
+        return h + 'h ' + (m < 10 ? '0' : '') + m + 'm';
+      }
+
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      }
+
+      function renderBars(barsEl, labelsEl, items) {
+        var maxV = 1;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].v > maxV) maxV = items[i].v;
+        }
+        var bHtml = '';
+        var lHtml = '';
+        for (var j = 0; j < items.length; j++) {
+          var it = items[j];
+          var pct = it.v > 0 ? Math.max(3, Math.round((it.v * 100) / maxV)) : 0;
+          bHtml +=
+            '<div class="bar-col" title="' +
+            esc(it.tip) +
+            '"><div class="bar-val">' +
+            (it.showVal && it.v > 0 ? it.v : '') +
+            '</div><div class="bar-fill" style="height:' +
+            pct +
+            '%"></div></div>';
+          lHtml += '<div class="chart-lbl">' + esc(it.lbl) + '</div>';
+        }
+        barsEl.innerHTML = bHtml;
+        labelsEl.innerHTML = lHtml;
+      }
+
+      function renderStats(d) {
+        statsData = d;
+        var s = d.summary || {};
+        var peakTxt = s.peakHour >= 0 && s.peakHour < 24 ? (s.peakHour < 10 ? '0' : '') + s.peakHour + ':00' : '-';
+        var cards = [
+          { l: 'Today', v: (s.todayPages || 0) + ' p.', sub: fmtDur(s.todaySecs) },
+          { l: 'Streak', v: (s.streak || 0) + ' d', sub: 'Best: ' + (s.bestStreak || 0) + ' d' },
+          {
+            l: 'Daily Avg',
+            v: Number(s.avgActivePages || 0).toFixed(1) + ' p.',
+            sub: '7d avg: ' + Number(s.avg7dPages || 0).toFixed(1)
+          },
+          { l: 'Total', v: (s.totalPages || 0) + ' p.', sub: fmtDur(s.totalSecs) + ' / ' + (s.activeDays || 0) + ' d' },
+          { l: 'Peak Hour', v: peakTxt, sub: (s.peakHourPages || 0) + ' pages' },
+          {
+            l: 'Reading Pace',
+            v: s.pagesPerHour ? Math.round(s.pagesPerHour) + ' p/h' : '-',
+            sub: s.pagesPerHour ? (60 / s.pagesPerHour).toFixed(1) + ' min/p' : ''
+          }
+        ];
+        var kHtml = '';
+        for (var i = 0; i < cards.length; i++) {
+          kHtml +=
+            '<div class="kpi"><div class="kpi-label">' +
+            esc(cards[i].l) +
+            '</div><div class="kpi-val">' +
+            esc(cards[i].v) +
+            '</div><div class="kpi-sub">' +
+            esc(cards[i].sub) +
+            '</div></div>';
+        }
+        document.getElementById('kpis').innerHTML = kHtml;
+
+        var days = d.days || [];
+        var last14 = days.slice(-14);
+        var dayItems = [];
+        for (var k = 0; k < last14.length; k++) {
+          var row = last14[k];
+          var shortDate = row.date ? row.date.slice(5) : '';
+          dayItems.push({
+            v: row.pages || 0,
+            lbl: shortDate,
+            tip: row.date + ': ' + row.pages + ' pages (' + fmtDur(row.secs) + ')',
+            showVal: true
+          });
+        }
+        renderBars(document.getElementById('daily-bars'), document.getElementById('daily-labels'), dayItems);
+
+        var hrs = d.hours || [];
+        var hItems = [];
+        var maxH = 0;
+        for (var h = 0; h < 24; h++) {
+          if ((hrs[h] || 0) > maxH) maxH = hrs[h] || 0;
+        }
+        for (var h2 = 0; h2 < 24; h2++) {
+          var hv = hrs[h2] || 0;
+          var hh = (h2 < 10 ? '0' : '') + h2;
+          hItems.push({
+            v: hv,
+            lbl: h2 % 2 === 0 ? hh : '',
+            tip: hh + ':00 - ' + hv + ' pages',
+            showVal: hv > 0 && hv === maxH
+          });
+        }
+        renderBars(document.getElementById('hour-bars'), document.getElementById('hour-labels'), hItems);
+
+        var books = d.books || [];
+        var bRows = '';
+        if (books.length === 0) {
+          bRows = '<tr><td colspan="4">No reading sessions recorded yet.</td></tr>';
+        } else {
+          for (var bi = 0; bi < books.length; bi++) {
+            var bk = books[bi];
+            bRows +=
+              '<tr><td>' +
+              esc(bk.title) +
+              '</td><td class="num">' +
+              (bk.pages || 0) +
+              '</td><td class="num">' +
+              fmtDur(bk.secs) +
+              '</td><td class="num">' +
+              esc(bk.lastDate || '') +
+              '</td></tr>';
+          }
+        }
+        document.getElementById('books-body').innerHTML = bRows;
+      }
+
+      document.getElementById('export-csv').addEventListener('click', function () {
+        if (!statsData || !statsData.days) return;
+        var lines = ['date,pages,secs,h0,h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16,h17,h18,h19,h20,h21,h22,h23'];
+        for (var i = 0; i < statsData.days.length; i++) {
+          var r = statsData.days[i];
+          var hs = r.hours && r.hours.length === 24 ? r.hours.join(',') : '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0';
+          lines.push(r.date + ',' + (r.pages || 0) + ',' + (r.secs || 0) + ',' + hs);
+        }
+        var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'sticky-reading-stats.csv';
+        a.click();
+      });
+
+      fetch('/api/stats')
+        .then(function (r) {
+          return r.json();
+        })
+        .then(renderStats)
+        .catch(function (err) {
+          document.getElementById('kpis').innerHTML = '<div>Failed to load stats: ' + esc(err) + '</div>';
+        });
+    </script>
+  </body>
+</html>

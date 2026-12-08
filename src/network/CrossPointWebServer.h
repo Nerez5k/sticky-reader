@@ -125,6 +125,10 @@ class CrossPointWebServer {
   void handleGetSettings() const;
   void handlePostSettings();
 
+  // Reading statistics handlers
+  void handleStatsPage() const;
+  void handleGetStats() const;
+
   // Font management handlers
   void handleFontsPage() const;
   void handleFontList() const;

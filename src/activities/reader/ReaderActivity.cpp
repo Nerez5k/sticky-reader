@@ -16,6 +16,7 @@
 #include "CrossPointState.h"
 #include "EpubReaderActivity.h"
 #include "ReaderUtils.h"
+#include "ReadingStatsStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
@@ -138,6 +139,12 @@ void ReaderActivity::onExit() {
 void ReaderActivity::prepareForSleep() { flushReaderSession(); }
 
 void ReaderActivity::flushReaderSession() {
+  readerSession.finish(millis(), trustedtime::trustedNow());
+  if (readerSession.hasPendingStats()) {
+    READING_STATS.recordSession(readerSession.hourBuckets(), readerSession.hourBucketCount(), getBookTitle());
+    readerSession.clearPendingStats();
+  }
+
   if (!readerSession.isEmitWorthy()) {
     readerSession.reset();
     return;
@@ -150,7 +157,7 @@ void ReaderActivity::flushReaderSession() {
   const std::string document = (subscribed || binaryMatch) ? KOReaderDocumentId::calculate(bookPath) : std::string();
   readingSessionLog::append(binaryMatch ? document : KOReaderDocumentId::calculateFromFilename(bookPath), bookPath,
                             getBookTitle(), readerSession.startTime(), readerSession.durationSeconds(),
-                            readerSession.startProgressBp(), readerSession.endProgressBp());
+                            readerSession.startProgressBp(), readerSession.endProgressBp(), readerSession.pagesRead());
 
   const bool validDocument =
       document.size() == 32 && std::all_of(document.begin(), document.end(), [](const unsigned char c) {
@@ -235,8 +242,18 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
   return true;
 }
 
+void ReaderActivity::checkpointReaderStats() {
+  if (!readerSession.shouldCheckpoint()) return;
+  RenderLock lock(*this);
+  if (readerSession.shouldCheckpoint()) {
+    READING_STATS.recordSession(readerSession.hourBuckets(), readerSession.hourBucketCount(), getBookTitle());
+    readerSession.clearPendingStats();
+  }
+}
+
 void ReaderActivity::loop() {
   rememberBookOnceRendered();
+  checkpointReaderStats();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;
   if (handleFormatInput()) return;
